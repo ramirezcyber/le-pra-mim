@@ -1,4 +1,3 @@
-// Chave de teste para testar agora. Depois troque pela sua chave grátis de ocr.space/ocrapi/freekey
 const WORKER_URL = "https://le-pra-mim-api.ramirezmoraix.workers.dev";
 
 const inputCamera = document.getElementById("input-camera");
@@ -52,8 +51,7 @@ function pararFala() {
   }
 }
 
-// Redimensiona e comprime para garantir envio rápido e abaixo de 1 MB
-function comprimirImagem(arquivo) {
+function converterImagemParaBase64(arquivo) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(arquivo);
@@ -61,7 +59,7 @@ function comprimirImagem(arquivo) {
     img.onload = () => {
       URL.revokeObjectURL(url);
 
-      const limite = 1600;
+      const limite = 1280;
       let largura = img.width;
       let altura = img.height;
 
@@ -77,27 +75,9 @@ function comprimirImagem(arquivo) {
       const ctx = canvas.getContext("2d");
       ctx.drawImage(img, 0, 0, largura, altura);
 
-      canvas.toBlob(
-        (blob) => {
-          if (!blob) {
-            reject(new Error("Falha ao preparar imagem."));
-            return;
-          }
-
-          // Se ainda passar de 900 KB, comprime um pouco mais
-          if (blob.size > 900 * 1024) {
-            canvas.toBlob(
-              (blobMenor) => resolve(blobMenor || blob),
-              "image/jpeg",
-              0.6
-            );
-          } else {
-            resolve(blob);
-          }
-        },
-        "image/jpeg",
-        0.82
-      );
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+      const base64 = dataUrl.split(",")[1];
+      resolve({ imageBase64: base64, mimeType: "image/jpeg" });
     };
 
     img.onerror = (err) => {
@@ -107,16 +87,6 @@ function comprimirImagem(arquivo) {
 
     img.src = url;
   });
-}
-
-function limparTexto(texto) {
-  return texto
-    .replace(/\b\d{1,2}[:.]\d{2}\b/g, "") // Remove horários (ex: 15:34)
-    .replace(/[✓✔»«|~_^<>]+/g, "") // Remove ícones e ruídos
-    .replace(/\r\n/g, "\n")
-    .replace(/[ \t]{2,}/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }
 
 async function processarImagem(arquivo) {
@@ -135,58 +105,37 @@ async function processarImagem(arquivo) {
   falar("Aguarde um momento. Estou lendo a imagem.");
 
   try {
-    const imagemComprimida = await comprimirImagem(arquivo);
+    const { imageBase64, mimeType } = await converterImagemParaBase64(arquivo);
 
-    mensagemStatus.textContent = "Lendo texto...";
+    mensagemStatus.textContent = "Lendo texto com inteligência artificial...";
     barraProgresso.style.width = "65%";
 
-    const formData = new FormData();
-    formData.append("apikey", OCR_API_KEY);
-    formData.append("file", imagemComprimida, "imagem.jpg");
-    formData.append("OCREngine", "2");
-    formData.append("language", "auto");
-    formData.append("detectOrientation", "true");
-    formData.append("scale", "true");
-
-    const resposta = await fetch("https://api.ocr.space/parse/image", {
+    const resposta = await fetch(WORKER_URL, {
       method: "POST",
-      body: formData,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ imageBase64, mimeType }),
     });
-
-    if (!resposta.ok) {
-      throw new Error(`Erro HTTP ${resposta.status}`);
-    }
 
     const dados = await resposta.json();
 
-    if (dados.IsErroredOnProcessing) {
-      const msgErro = Array.isArray(dados.ErrorMessage)
-        ? dados.ErrorMessage.join(" ")
-        : dados.ErrorMessage || "Erro desconhecido no servidor OCR.";
-      throw new Error(msgErro);
+    if (!resposta.ok) {
+      throw new Error(dados.erro || `Erro HTTP ${resposta.status}`);
     }
 
     barraProgresso.style.width = "100%";
 
-    const textoBruto =
-      (dados.ParsedResults &&
-        dados.ParsedResults[0] &&
-        dados.ParsedResults[0].ParsedText) ||
-      "";
-    const textoLimpo = limparTexto(textoBruto);
-
     areaStatus.classList.add("oculto");
     areaResultado.classList.remove("oculto");
 
-    if (!textoLimpo) {
+    if (!dados.texto || dados.texto === "SEM_TEXTO") {
       textoAtual =
-        "Não encontrei nenhum texto legível nessa imagem. Tente aproximar um pouco mais em um local bem iluminado.";
+        "Não encontrei nenhum texto legível nessa imagem. Tente aproximar um pouco mais e tirar a foto novamente.";
       textoExtraidoEl.textContent = textoAtual;
       falar(textoAtual);
       return;
     }
 
-    textoAtual = textoLimpo;
+    textoAtual = dados.texto;
     textoExtraidoEl.textContent = textoAtual;
     falar(textoAtual);
   } catch (erro) {
@@ -212,7 +161,7 @@ inputGaleria.addEventListener("change", (e) => {
 
 btnAjuda.addEventListener("click", () => {
   falar(
-    "Bem-vindo ao Lê Pra Mim. Aperte o botão azul com a câmera para tirar foto de um papel, caixa de remédio ou placa. Ou aperte o botão verde para escolher uma foto da tela na sua galeria. Depois é só aguardar que eu vou ler tudo em voz alta para você."
+    "Bem-vindo ao Lê Pra Mim. Aperte o botão azul com a câmera para tirar foto de um papel, remédio, bilhete ou placa. Ou aperte o botão verde para escolher uma foto da tela na sua galeria. Depois é só aguardar que eu vou ler tudo em voz alta para você."
   );
 });
 
