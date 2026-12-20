@@ -49,85 +49,76 @@ function pararFala() {
   }
 }
 
-// Melhora contraste, ajusta tamanho e inverte automaticamente prints em Modo Escuro
-function prepararImagemParaOCR(arquivo) {
-  return new Promise((resolve, reject) => {
+// Reduz apenas fotos muito grandes de câmera sem distorcer cores ou textura
+function redimensionarSeNecessario(arquivo) {
+  return new Promise((resolve) => {
     const img = new Image();
     const url = URL.createObjectURL(arquivo);
 
     img.onload = () => {
       URL.revokeObjectURL(url);
 
-      let largura = img.width;
-      let altura = img.height;
-
-      // Amplia prints recortados pequenos e reduz fotos gigantes de câmera
-      if (largura < 800) {
-        const escala = Math.min(2, 1200 / largura);
-        largura = Math.round(largura * escala);
-        altura = Math.round(altura * escala);
-      } else if (largura > 1600) {
-        const escala = 1600 / largura;
-        largura = Math.round(largura * escala);
-        altura = Math.round(altura * escala);
+      const limite = 1600;
+      if (img.width <= limite && img.height <= limite) {
+        resolve(arquivo);
+        return;
       }
 
+      const escala = Math.min(limite / img.width, limite / img.height);
       const canvas = document.createElement("canvas");
-      canvas.width = largura;
-      canvas.height = altura;
+      canvas.width = Math.round(img.width * escala);
+      canvas.height = Math.round(img.height * escala);
+
       const ctx = canvas.getContext("2d");
-
-      ctx.drawImage(img, 0, 0, largura, altura);
-
-      const imgData = ctx.getImageData(0, 0, largura, altura);
-      const dados = imgData.data;
-
-      // Verifica se a imagem é predominantemente escura (ex: Modo Escuro)
-      let somaBrilho = 0;
-      for (let i = 0; i < dados.length; i += 4) {
-        somaBrilho += 0.299 * dados[i] + 0.587 * dados[i + 1] + 0.114 * dados[i + 2];
-      }
-      const brilhoMedio = somaBrilho / (dados.length / 4);
-      const ehModoEscuro = brilhoMedio < 128;
-
-      // Converte para escala de cinza, inverte se for escuro e aplica contraste
-      const contraste = 1.45;
-      for (let i = 0; i < dados.length; i += 4) {
-        let cinza = 0.299 * dados[i] + 0.587 * dados[i + 1] + 0.114 * dados[i + 2];
-
-        if (ehModoEscuro) {
-          cinza = 255 - cinza;
-        }
-
-        cinza = (cinza - 128) * contraste + 128;
-        cinza = Math.max(0, Math.min(255, cinza));
-
-        dados[i] = cinza;
-        dados[i + 1] = cinza;
-        dados[i + 2] = cinza;
-      }
-
-      ctx.putImageData(imgData, 0, 0);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       resolve(canvas);
     };
 
-    img.onerror = (err) => {
+    img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(err);
+      resolve(arquivo);
     };
 
     img.src = url;
   });
 }
 
-// Limpa horários de mensagens e ruídos comuns do OCR
 function limparTexto(texto) {
   return texto
-    .replace(/\b\d{1,2}[:.]\d{2}\b/g, "") // Remove horários tipo 15:34
-    .replace(/[✓✔»«|~_^<>]+/g, "") // Remove ícones de confirmação e ruídos
+    .replace(/\b\d{1,2}[:.]\d{2}\b/g, "") // Remove horários (ex: 15:34)
+    .replace(/[✓✔»«|~_^<>[\]{}]+/g, "") // Remove símbolos estranhos
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+// Mantém apenas palavras com boa confiança, eliminando ruído de fundo/textura
+function extrairTextoConfiavel(data) {
+  if (data.lines && data.lines.length > 0) {
+    const linhasBoas = data.lines
+      .map((linha) => {
+        if (!linha.words || linha.words.length === 0) return "";
+
+        const palavras = linha.words
+          .filter((palavra) => {
+            const t = palavra.text.trim();
+            if (!t) return false;
+            if (palavra.confidence < 55) return false;
+            if (t.length === 1 && !/^[aAeEoOéÉàÀ0-9]$/.test(t)) return false;
+            return true;
+          })
+          .map((palavra) => palavra.text.trim());
+
+        return palavras.join(" ");
+      })
+      .filter((linha) => linha.length > 0);
+
+    if (linhasBoas.length > 0) {
+      return limparTexto(linhasBoas.join("\n"));
+    }
+  }
+
+  return limparTexto(data.text || "");
 }
 
 async function processarImagem(arquivo) {
@@ -146,9 +137,9 @@ async function processarImagem(arquivo) {
   falar("Aguarde um momento. Estou lendo a imagem.");
 
   try {
-    const imagemTratada = await prepararImagemParaOCR(arquivo);
+    const imagemPronta = await redimensionarSeNecessario(arquivo);
 
-    const resultado = await Tesseract.recognize(imagemTratada, "por", {
+    const resultado = await Tesseract.recognize(imagemPronta, "por", {
       logger: (info) => {
         if (info.status === "loading language traineddata") {
           mensagemStatus.textContent = "Carregando idioma português...";
@@ -161,14 +152,14 @@ async function processarImagem(arquivo) {
       },
     });
 
-    const textoLimpo = limparTexto(resultado.data.text);
+    const textoLimpo = extrairTextoConfiavel(resultado.data);
 
     areaStatus.classList.add("oculto");
     areaResultado.classList.remove("oculto");
 
     if (!textoLimpo) {
       textoAtual =
-        "Não encontrei nenhum texto legível nessa imagem. Tente tirar a foto mais de perto, em um local bem iluminado e com letras impressas.";
+        "Não encontrei nenhum texto legível nessa imagem. Tente tirar a foto mais de perto, em um local bem iluminado e com fundo claro.";
       textoExtraidoEl.textContent = textoAtual;
       falar(textoAtual);
       return;
