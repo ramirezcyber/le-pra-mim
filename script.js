@@ -1,3 +1,6 @@
+// Chave de teste para testar agora. Depois troque pela sua chave grátis de ocr.space/ocrapi/freekey
+const OCR_API_KEY = "helloworld";
+
 const inputCamera = document.getElementById("input-camera");
 const inputGaleria = document.getElementById("input-galeria");
 const btnAjuda = document.getElementById("btn-ajuda");
@@ -49,9 +52,9 @@ function pararFala() {
   }
 }
 
-// Reduz apenas fotos muito grandes de câmera sem distorcer cores ou textura
-function redimensionarSeNecessario(arquivo) {
-  return new Promise((resolve) => {
+// Redimensiona e comprime para garantir envio rápido e abaixo de 1 MB
+function comprimirImagem(arquivo) {
+  return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(arquivo);
 
@@ -59,24 +62,47 @@ function redimensionarSeNecessario(arquivo) {
       URL.revokeObjectURL(url);
 
       const limite = 1600;
-      if (img.width <= limite && img.height <= limite) {
-        resolve(arquivo);
-        return;
+      let largura = img.width;
+      let altura = img.height;
+
+      if (largura > limite || altura > limite) {
+        const escala = Math.min(limite / largura, limite / altura);
+        largura = Math.round(largura * escala);
+        altura = Math.round(altura * escala);
       }
 
-      const escala = Math.min(limite / img.width, limite / img.height);
       const canvas = document.createElement("canvas");
-      canvas.width = Math.round(img.width * escala);
-      canvas.height = Math.round(img.height * escala);
-
+      canvas.width = largura;
+      canvas.height = altura;
       const ctx = canvas.getContext("2d");
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas);
+      ctx.drawImage(img, 0, 0, largura, altura);
+
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            reject(new Error("Falha ao preparar imagem."));
+            return;
+          }
+
+          // Se ainda passar de 900 KB, comprime um pouco mais
+          if (blob.size > 900 * 1024) {
+            canvas.toBlob(
+              (blobMenor) => resolve(blobMenor || blob),
+              "image/jpeg",
+              0.6
+            );
+          } else {
+            resolve(blob);
+          }
+        },
+        "image/jpeg",
+        0.82
+      );
     };
 
-    img.onerror = () => {
+    img.onerror = (err) => {
       URL.revokeObjectURL(url);
-      resolve(arquivo);
+      reject(err);
     };
 
     img.src = url;
@@ -86,39 +112,11 @@ function redimensionarSeNecessario(arquivo) {
 function limparTexto(texto) {
   return texto
     .replace(/\b\d{1,2}[:.]\d{2}\b/g, "") // Remove horários (ex: 15:34)
-    .replace(/[✓✔»«|~_^<>[\]{}]+/g, "") // Remove símbolos estranhos
+    .replace(/[✓✔»«|~_^<>]+/g, "") // Remove ícones e ruídos
+    .replace(/\r\n/g, "\n")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-}
-
-// Mantém apenas palavras com boa confiança, eliminando ruído de fundo/textura
-function extrairTextoConfiavel(data) {
-  if (data.lines && data.lines.length > 0) {
-    const linhasBoas = data.lines
-      .map((linha) => {
-        if (!linha.words || linha.words.length === 0) return "";
-
-        const palavras = linha.words
-          .filter((palavra) => {
-            const t = palavra.text.trim();
-            if (!t) return false;
-            if (palavra.confidence < 55) return false;
-            if (t.length === 1 && !/^[aAeEoOéÉàÀ0-9]$/.test(t)) return false;
-            return true;
-          })
-          .map((palavra) => palavra.text.trim());
-
-        return palavras.join(" ");
-      })
-      .filter((linha) => linha.length > 0);
-
-    if (linhasBoas.length > 0) {
-      return limparTexto(linhasBoas.join("\n"));
-    }
-  }
-
-  return limparTexto(data.text || "");
 }
 
 async function processarImagem(arquivo) {
@@ -132,34 +130,57 @@ async function processarImagem(arquivo) {
   areaResultado.classList.add("oculto");
   areaStatus.classList.remove("oculto");
   mensagemStatus.textContent = "Preparando imagem...";
-  barraProgresso.style.width = "10%";
+  barraProgresso.style.width = "25%";
 
   falar("Aguarde um momento. Estou lendo a imagem.");
 
   try {
-    const imagemPronta = await redimensionarSeNecessario(arquivo);
+    const imagemComprimida = await comprimirImagem(arquivo);
 
-    const resultado = await Tesseract.recognize(imagemPronta, "por", {
-      logger: (info) => {
-        if (info.status === "loading language traineddata") {
-          mensagemStatus.textContent = "Carregando idioma português...";
-          barraProgresso.style.width = "30%";
-        } else if (info.status === "recognizing text") {
-          const porcentagem = Math.round(info.progress * 100);
-          mensagemStatus.textContent = `Lendo texto: ${porcentagem}%`;
-          barraProgresso.style.width = `${Math.max(30, porcentagem)}%`;
-        }
-      },
+    mensagemStatus.textContent = "Lendo texto...";
+    barraProgresso.style.width = "65%";
+
+    const formData = new FormData();
+    formData.append("apikey", OCR_API_KEY);
+    formData.append("file", imagemComprimida, "imagem.jpg");
+    formData.append("OCREngine", "2");
+    formData.append("language", "auto");
+    formData.append("detectOrientation", "true");
+    formData.append("scale", "true");
+
+    const resposta = await fetch("https://api.ocr.space/parse/image", {
+      method: "POST",
+      body: formData,
     });
 
-    const textoLimpo = extrairTextoConfiavel(resultado.data);
+    if (!resposta.ok) {
+      throw new Error(`Erro HTTP ${resposta.status}`);
+    }
+
+    const dados = await resposta.json();
+
+    if (dados.IsErroredOnProcessing) {
+      const msgErro = Array.isArray(dados.ErrorMessage)
+        ? dados.ErrorMessage.join(" ")
+        : dados.ErrorMessage || "Erro desconhecido no servidor OCR.";
+      throw new Error(msgErro);
+    }
+
+    barraProgresso.style.width = "100%";
+
+    const textoBruto =
+      (dados.ParsedResults &&
+        dados.ParsedResults[0] &&
+        dados.ParsedResults[0].ParsedText) ||
+      "";
+    const textoLimpo = limparTexto(textoBruto);
 
     areaStatus.classList.add("oculto");
     areaResultado.classList.remove("oculto");
 
     if (!textoLimpo) {
       textoAtual =
-        "Não encontrei nenhum texto legível nessa imagem. Tente tirar a foto mais de perto, em um local bem iluminado e com fundo claro.";
+        "Não encontrei nenhum texto legível nessa imagem. Tente aproximar um pouco mais em um local bem iluminado.";
       textoExtraidoEl.textContent = textoAtual;
       falar(textoAtual);
       return;
@@ -173,8 +194,8 @@ async function processarImagem(arquivo) {
     areaStatus.classList.add("oculto");
     areaResultado.classList.remove("oculto");
     textoAtual =
-      "Ocorreu um erro ao ler a imagem. Verifique sua conexão com a internet e tente novamente.";
-    textoExtraidoEl.textContent = textoAtual;
+      "Não foi possível ler a imagem agora. Verifique sua conexão com a internet e tente novamente.";
+    textoExtraidoEl.textContent = `${textoAtual}\n\n(Detalhe técnico: ${erro.message})`;
     falar(textoAtual);
   }
 }
@@ -191,7 +212,7 @@ inputGaleria.addEventListener("change", (e) => {
 
 btnAjuda.addEventListener("click", () => {
   falar(
-    "Bem-vindo ao Lê Pra Mim. Aperte o botão azul com a câmera para tirar foto de um papel impresso, caixa de remédio ou placa. Ou aperte o botão verde para escolher uma foto da tela na sua galeria. Depois é só aguardar que eu vou ler tudo em voz alta para você."
+    "Bem-vindo ao Lê Pra Mim. Aperte o botão azul com a câmera para tirar foto de um papel, caixa de remédio ou placa. Ou aperte o botão verde para escolher uma foto da tela na sua galeria. Depois é só aguardar que eu vou ler tudo em voz alta para você."
   );
 });
 
