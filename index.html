@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lê Pra Mim — Leitor por Voz</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="container">
+    <header class="topo">
+      <h1>Lê Pra Mim</h1>
+      <button id="btn-ajuda" class="btn-ajuda" type="button" aria-label="Ouvir instruções de uso">
+        🔊 Ouvir como usar
+      </button>
+    </header>
+
+    <section class="acoes-principais">
+      <!-- Inputs escondidos acionados pelos botões grandes -->
+      <input type="file" id="input-camera" accept="image/*" capture="environment" hidden>
+      <input type="file" id="input-galeria" accept="image/*" hidden>
+
+      <label for="input-camera" class="btn-grande btn-camera">
+        <span class="icone">📷</span>
+        <span class="texto-btn">Tirar Foto</span>
+      </label>
+
+      <label for="input-galeria" class="btn-grande btn-galeria">
+        <span class="icone">🖼️</span>
+        <span class="texto-btn">Escolher Print</span>
+      </label>
+    </section>
+
+    <!-- Área de carregamento -->
+    <section id="area-status" class="card-status oculto" aria-live="polite">
+      <p id="mensagem-status">Preparando leitura...</p>
+      <div class="barra-fundo">
+        <div id="barra-progresso" class="barra-preenchimento"></div>
+      </div>
+    </section>
+
+    <!-- Área do resultado -->
+    <section id="area-resultado" class="card-resultado oculto">
+      <div class="controles-audio">
+        <button id="btn-ouvir" class="btn-audio btn-play" type="button">
+          🔊 Ouvir Texto
+        </button>
+        <button id="btn-parar" class="btn-audio btn-stop" type="button">
+          ⏹️ Parar
+        </button>
+        <button id="btn-velocidade" class="btn-audio btn-vel" type="button">
+          🐢 Voz: Normal
+        </button>
+      </div>
+
+      <div class="preview-box">
+        <img id="preview-imagem" alt="Imagem selecionada para leitura">
+      </div>
+
+      <div class="texto-box">
+        <h2>Texto encontrado:</h2>
+        <p id="texto-extraido"></p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Biblioteca gratuita de leitura de texto em imagem (OCR) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
