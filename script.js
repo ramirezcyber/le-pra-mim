@@ -1,5 +1,5 @@
 // Chave de teste para testar agora. Depois troque pela sua chave grátis de ocr.space/ocrapi/freekey
-const OCR_API_KEY = "helloworld";
+const WORKER_URL = "https://le-pra-mim-api.ramirezmoraix.workers.dev";
 
 const inputCamera = document.getElementById("input-camera");
 const inputGaleria = document.getElementById("input-galeria");
